@@ -13,7 +13,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import com.example.AetherApplication
 import com.example.data.AppItem
 import com.example.data.AppMetaEntity
@@ -29,6 +28,7 @@ import com.example.data.LauncherSettings
 import com.example.data.MathEvaluator
 import com.example.data.SmartFolder
 import com.example.data.SwipeDownAction
+import com.example.data.ThemeMode
 import com.example.data.WallpaperOption
 import com.example.data.WallpaperTarget
 import com.example.ui.theme.AccentOption
@@ -671,7 +671,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     // --- Customization actions ---
-    fun setDarkTheme(enabled: Boolean) = viewModelScope.launch { prefs.setDarkTheme(enabled) }
+    fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { prefs.setThemeMode(mode) }
     fun setAccent(accent: AccentOption) = viewModelScope.launch { prefs.setAccent(accent) }
     fun setWallpaper(option: WallpaperOption) = viewModelScope.launch { prefs.setWallpaper(option) }
     fun setWallpaperDim(dim: Float) = viewModelScope.launch { prefs.setWallpaperDim(dim) }

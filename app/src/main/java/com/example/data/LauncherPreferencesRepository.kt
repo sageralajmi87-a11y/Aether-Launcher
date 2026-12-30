@@ -18,7 +18,7 @@ private val Context.launcherDataStore: DataStore<Preferences> by preferencesData
 class LauncherPreferencesRepository(private val context: Context) {
 
     private object Keys {
-        val DARK_THEME = booleanPreferencesKey("dark_theme")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT = stringPreferencesKey("accent")
         val WALLPAPER = stringPreferencesKey("wallpaper")
         val CUSTOM_WALLPAPER_PATH = stringPreferencesKey("custom_wallpaper_path")
@@ -41,7 +41,7 @@ class LauncherPreferencesRepository(private val context: Context) {
 
     val settingsFlow: Flow<LauncherSettings> = context.launcherDataStore.data.map { prefs ->
         LauncherSettings(
-            isDarkTheme = prefs[Keys.DARK_THEME] ?: false,
+            themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
             accent = AccentOption.fromKey(prefs[Keys.ACCENT]),
             wallpaper = WallpaperOption.fromKey(prefs[Keys.WALLPAPER] ?: WallpaperOption.FROST.key),
             customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH],
@@ -63,8 +63,8 @@ class LauncherPreferencesRepository(private val context: Context) {
         )
     }
 
-    suspend fun setDarkTheme(enabled: Boolean) {
-        context.launcherDataStore.edit { it[Keys.DARK_THEME] = enabled }
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.launcherDataStore.edit { it[Keys.THEME_MODE] = mode.key }
     }
 
     suspend fun setAccent(accent: AccentOption) {
@@ -76,11 +76,6 @@ class LauncherPreferencesRepository(private val context: Context) {
             it[Keys.WALLPAPER] = wallpaper.key
             if (customPath != null) {
                 it[Keys.CUSTOM_WALLPAPER_PATH] = customPath
-            }
-            if (wallpaper == WallpaperOption.FROST) {
-                it[Keys.DARK_THEME] = false
-            } else if (wallpaper != WallpaperOption.CUSTOM) {
-                it[Keys.DARK_THEME] = true
             }
         }
     }

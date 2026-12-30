@@ -71,6 +71,7 @@ import com.example.data.AppItem
 import com.example.data.ClockStyle
 import com.example.data.IconShapeOption
 import com.example.data.SwipeDownAction
+import com.example.data.ThemeMode
 import com.example.data.WallpaperOption
 import com.example.data.WallpaperTarget
 import com.example.ui.LauncherUiState
@@ -91,7 +92,7 @@ fun SettingsOverlay(
     onApplySystemWallpaper: (WallpaperOption, WallpaperTarget) -> Unit,
     onCustomWallpaperPicked: (android.net.Uri) -> Unit,
     onWallpaperDimChange: (Float) -> Unit,
-    onDarkThemeChange: (Boolean) -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit,
     onAccentChange: (AccentOption) -> Unit,
     onClockStyleChange: (ClockStyle) -> Unit,
     onUse24HourChange: (Boolean) -> Unit,
@@ -320,14 +321,29 @@ fun SettingsOverlay(
                 // Color & Theme
                 item(key = "theme_section") {
                     SectionCard(title = "COLOR & THEME") {
-                        SwitchRow(
-                            title = "Dark theme",
-                            subtitle = "Use dark Material You surfaces",
-                            checked = s.isDarkTheme,
-                            onCheckedChange = onDarkThemeChange,
-                            testTag = "dark_theme_switch",
+                        Text(
+                            text = "Theme mode",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = when (s.themeMode) {
+                                ThemeMode.SYSTEM -> "Use device theme (follows phone setting)"
+                                ThemeMode.LIGHT -> "Always use light mode"
+                                ThemeMode.DARK -> "Always use dark mode"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary,
                         )
                         Spacer(modifier = Modifier.height(10.dp))
+                        SegmentedOptionRow(
+                            options = ThemeMode.entries,
+                            selected = s.themeMode,
+                            labelFor = { it.label },
+                            onSelect = onThemeModeChange,
+                            testTagFor = { "theme_mode_${it.key}" },
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -838,6 +854,7 @@ private fun <T> SegmentedOptionRow(
     selected: T,
     labelFor: (T) -> String,
     onSelect: (T) -> Unit,
+    testTagFor: ((T) -> String)? = null,
 ) {
     val palette = AetherColors.palette
     Row(
@@ -853,10 +870,11 @@ private fun <T> SegmentedOptionRow(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 42.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(11.dp))
                     .background(if (isActive) palette.accent else Color.Transparent)
                     .clickable { onSelect(option) }
+                    .then(if (testTagFor != null) Modifier.testTag(testTagFor(option)) else Modifier)
                     .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {

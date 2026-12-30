@@ -4,7 +4,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +59,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,8 +70,8 @@ import com.example.data.DrawerFilterTab
 import com.example.data.DrawerSortOption
 import com.example.ui.LauncherUiState
 import com.example.ui.components.AppIconView
-import com.example.ui.components.pixelPressScale
 import com.example.ui.theme.AetherColors
+import kotlin.math.abs
 
 /**
  * Authentic Google Pixel App Drawer with real 1:1 swipe-down-to-close:
@@ -145,15 +147,44 @@ fun AppDrawerOverlay(
     }
 
     val headerSwipeModifier = Modifier.pointerInput(Unit) {
-        detectVerticalDragGestures(
-            onVerticalDrag = { _, dragAmount ->
-                if (dragAmount > 0f || !isFullyOpen) {
-                    onDragCloseDelta(dragAmount)
+        val touchSlop = viewConfiguration.touchSlop
+        val velocityTracker = VelocityTracker()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            velocityTracker.resetTracking()
+            velocityTracker.addPosition(down.uptimeMillis, down.position)
+            val pointerId = down.id
+            var lastY = down.position.y
+            var totalDy = 0f
+            var dragging = false
+
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                if (!change.pressed) {
+                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                    if (dragging) {
+                        onDragCloseEnd(velocityTracker.calculateVelocity().y)
+                    }
+                    break
                 }
-            },
-            onDragEnd = { onDragCloseEnd(0f) },
-            onDragCancel = { onDragCloseEnd(0f) },
-        )
+                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                val dy = change.position.y - lastY
+                lastY = change.position.y
+                totalDy += dy
+
+                if (!dragging) {
+                    if (abs(totalDy) > touchSlop && totalDy > 0f) {
+                        dragging = true
+                        change.consume()
+                        onDragCloseDelta(totalDy)
+                    }
+                } else {
+                    change.consume()
+                    onDragCloseDelta(dy)
+                }
+            }
+        }
     }
 
     val apps = state.filteredDrawerApps

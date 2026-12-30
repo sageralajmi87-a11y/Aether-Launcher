@@ -8,9 +8,11 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.ThemeMode
 import com.example.data.WallpaperOption
 import com.example.ui.LauncherRoot
 import com.example.ui.LauncherViewModel
@@ -23,11 +25,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(
+            statusBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
                 android.graphics.Color.TRANSPARENT
             ),
-            navigationBarStyle = SystemBarStyle.light(
+            navigationBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
                 android.graphics.Color.TRANSPARENT
             ),
@@ -35,9 +37,15 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val systemInDark = isSystemInDarkTheme()
+            val useDarkTheme = when (state.settings.themeMode) {
+                ThemeMode.SYSTEM -> systemInDark
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
 
-            LaunchedEffect(state.settings.isDarkTheme) {
-                if (state.settings.isDarkTheme) {
+            LaunchedEffect(useDarkTheme) {
+                if (useDarkTheme) {
                     enableEdgeToEdge(
                         statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
                         navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -65,7 +73,7 @@ class MainActivity : ComponentActivity() {
             }
 
             AetherTheme(
-                darkTheme = state.settings.isDarkTheme,
+                darkTheme = useDarkTheme,
                 accentOption = state.settings.accent,
             ) {
                 LauncherRoot(

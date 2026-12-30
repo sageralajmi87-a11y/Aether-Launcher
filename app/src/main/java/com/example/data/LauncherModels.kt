@@ -86,9 +86,19 @@ enum class WallpaperTarget(val label: String) {
     BOTH("Home & lock screens"),
 }
 
+enum class ThemeMode(val key: String, val label: String) {
+    LIGHT("light", "Light"),
+    DARK("dark", "Dark"),
+    SYSTEM("system", "Device");
+
+    companion object {
+        fun fromKey(key: String?): ThemeMode = entries.firstOrNull { it.key == key } ?: SYSTEM
+    }
+}
+
 @Immutable
 data class LauncherSettings(
-    val isDarkTheme: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accent: AccentOption = AccentOption.PIXEL_BLUE,
     val wallpaper: WallpaperOption = WallpaperOption.FROST,
     val customWallpaperPath: String? = null,

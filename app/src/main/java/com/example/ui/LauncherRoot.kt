@@ -10,7 +10,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -26,9 +27,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -36,7 +39,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.painterResource
@@ -77,13 +82,22 @@ fun LauncherRoot(
     // IMPORTANT: never read drawerProgress.value directly in composition body — only inside
     // derivedStateOf, graphicsLayer {}, and drawBehind {} so dragging causes ZERO recompositions!
     val drawerProgress = remember { Animatable(0f) }
-    val showDrawer by remember { derivedStateOf { drawerProgress.value > 0.005f } }
-    val isDrawerFullyOpen by remember { derivedStateOf { drawerProgress.value > 0.96f } }
-    val canSwipePager by remember { derivedStateOf { drawerProgress.value < 0.05f } }
+    var isDraggingDrawer by remember { mutableStateOf(false) }
+    var dragSnapProgress by remember { mutableFloatStateOf(0f) }
+    val readDrawerProgress = remember { { if (isDraggingDrawer) dragSnapProgress else drawerProgress.value } }
+    val showDrawer by remember { derivedStateOf { readDrawerProgress() > 0.005f } }
+    val isDrawerFullyOpen by remember { derivedStateOf { readDrawerProgress() > 0.96f } }
+    val canSwipePager by remember { derivedStateOf { readDrawerProgress() < 0.05f } }
+    var lastTargetOpen by remember { mutableStateOf(state.isDrawerOpen) }
+    var dockHeightPx by remember { mutableIntStateOf(0) }
+    val currentSwipeDownAction by rememberUpdatedState(state.settings.swipeDownAction)
+    val currentPageState by rememberUpdatedState(pagerState.currentPage)
 
     LaunchedEffect(state.isDrawerOpen) {
-        val target = if (state.isDrawerOpen) 1f else 0f
-        if (drawerProgress.value != target) {
+        if (state.isDrawerOpen != lastTargetOpen) {
+            lastTargetOpen = state.isDrawerOpen
+            val target = if (state.isDrawerOpen) 1f else 0f
+            isDraggingDrawer = false
             drawerProgress.animateTo(target, animationSpec = PixelMotion.DrawerSpring)
         }
     }
@@ -123,75 +137,130 @@ fun LauncherRoot(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val screenHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
-        val dragRangePx = (screenHeightPx * 0.65f).coerceAtLeast(1f)
+        // Natural Pixel throw distance (~42% of screen height) so normal & slow swipes feel effortless
+        val dragRangePx = (screenHeightPx * 0.42f).coerceAtLeast(180f)
+        val isHomeInteractive = !state.isDrawerOpen &&
+            !state.isSearchOpen &&
+            !state.isSettingsOpen &&
+            state.activeFolderId == null &&
+            state.selectedAppForAction == null &&
+            !showCreateFolderDialog
 
         WallpaperBackdrop(
             wallpaper = state.settings.wallpaper,
             customPath = state.settings.customWallpaperPath,
             dim = state.settings.wallpaperDim,
-            zoomProgressProvider = { drawerProgress.value },
+            zoomProgressProvider = readDrawerProgress,
         )
 
-        val homeSwipeModifier = if (
-            !state.isDrawerOpen &&
-            !state.isSearchOpen &&
-            !state.isSettingsOpen &&
-            state.activeFolderId == null
-        ) {
-            var draggingDrawer by remember { mutableStateOf(false) }
-            var downAccum by remember { mutableFloatStateOf(0f) }
-            Modifier.pointerInput(dragRangePx, state.settings.swipeDownAction) {
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        draggingDrawer = false
-                        downAccum = 0f
-                    },
-                    onVerticalDrag = { _, dragAmount ->
-                        if (draggingDrawer || dragAmount < -4f) {
-                            draggingDrawer = true
-                            val next = (drawerProgress.value - (dragAmount / dragRangePx)).coerceIn(0f, 1f)
-                            coroutineScope.launch { drawerProgress.snapTo(next) }
-                        } else if (dragAmount > 0f) {
-                            downAccum += dragAmount
-                        }
-                    },
-                    onDragEnd = {
-                        if (draggingDrawer) {
-                            val shouldOpen = drawerProgress.value > 0.28f
-                            coroutineScope.launch {
+        val homeSwipeModifier = Modifier.pointerInput(dragRangePx, isHomeInteractive) {
+            if (!isHomeInteractive) return@pointerInput
+            val touchSlop = viewConfiguration.touchSlop
+            val downTriggerPx = 56.dp.toPx()
+            val flingThresholdPx = 380f
+            val velocityTracker = VelocityTracker()
+
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                // On the Hub widgets page (page 1), let LazyColumn scroll normally above the dock
+                val startedInDock = dockHeightPx <= 0 || down.position.y >= (size.height - dockHeightPx - 48.dp.toPx())
+                if (currentPageState == 1 && !startedInDock) {
+                    return@awaitEachGesture
+                }
+
+                velocityTracker.resetTracking()
+                velocityTracker.addPosition(down.uptimeMillis, down.position)
+                val pointerId = down.id
+                val originX = down.position.x
+                val originY = down.position.y
+                var mode = 0 // 0 = undecided, 1 = drawer upward drag, 2 = swipe down action, -1 = horizontal
+                var dragStartProgress = 0f
+                var dragStartY = originY
+                var localProgress = 0f
+                var downAccum = 0f
+
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+
+                    if (!change.pressed) {
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        val velocityY = velocityTracker.calculateVelocity().y
+                        when (mode) {
+                            1 -> {
+                                val shouldOpen = velocityY < -flingThresholdPx ||
+                                    (velocityY <= flingThresholdPx && localProgress > 0.20f)
+                                val target = if (shouldOpen) 1f else 0f
+                                val initialVel = (-velocityY / dragRangePx).coerceIn(-8f, 8f)
+                                val endProgress = localProgress
+                                lastTargetOpen = shouldOpen
                                 if (shouldOpen) {
                                     viewModel.openDrawer()
-                                    drawerProgress.animateTo(1f, PixelMotion.DrawerSpring)
                                 } else {
-                                    drawerProgress.animateTo(0f, PixelMotion.DrawerSpring)
+                                    viewModel.closeDrawer()
+                                }
+                                coroutineScope.launch {
+                                    drawerProgress.snapTo(endProgress)
+                                    isDraggingDrawer = false
+                                    drawerProgress.animateTo(
+                                        targetValue = target,
+                                        animationSpec = PixelMotion.DrawerSpring,
+                                        initialVelocity = initialVel,
+                                    )
                                 }
                             }
-                        } else if (downAccum > 100f) {
-                            when (state.settings.swipeDownAction) {
-                                SwipeDownAction.SEARCH -> viewModel.openSearch()
-                                SwipeDownAction.SETTINGS -> viewModel.openSettings()
-                                SwipeDownAction.NONE -> {}
+                            2 -> {
+                                val shouldTriggerDown = velocityY > flingThresholdPx || downAccum > downTriggerPx
+                                if (shouldTriggerDown) {
+                                    when (currentSwipeDownAction) {
+                                        SwipeDownAction.SEARCH -> viewModel.openSearch()
+                                        SwipeDownAction.SETTINGS -> viewModel.openSettings()
+                                        SwipeDownAction.NONE -> {}
+                                    }
+                                }
                             }
                         }
-                        draggingDrawer = false
-                        downAccum = 0f
-                    },
-                    onDragCancel = {
-                        if (draggingDrawer) {
-                            coroutineScope.launch {
-                                drawerProgress.animateTo(
-                                    if (state.isDrawerOpen) 1f else 0f,
-                                    PixelMotion.DrawerSpring
-                                )
-                            }
-                        }
-                        draggingDrawer = false
-                        downAccum = 0f
+                        break
                     }
-                )
+
+                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                    val totalDx = change.position.x - originX
+                    val totalDy = change.position.y - originY
+
+                    if (mode == 0) {
+                        if (abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.1f) {
+                            mode = -1
+                            break
+                        }
+                        if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 0.7f) {
+                            if (totalDy < 0f) {
+                                mode = 1
+                                dragStartProgress = readDrawerProgress()
+                                dragStartY = change.position.y
+                                localProgress = dragStartProgress
+                                dragSnapProgress = dragStartProgress
+                                isDraggingDrawer = true
+                                change.consume()
+                            } else if (currentPageState == 0 && currentSwipeDownAction != SwipeDownAction.NONE) {
+                                mode = 2
+                                downAccum = totalDy
+                                change.consume()
+                            } else {
+                                mode = -1
+                                break
+                            }
+                        }
+                    } else if (mode == 1) {
+                        change.consume()
+                        localProgress = (dragStartProgress - (change.position.y - dragStartY) / dragRangePx)
+                            .coerceIn(0f, 1f)
+                        dragSnapProgress = localProgress
+                    } else if (mode == 2) {
+                        change.consume()
+                        downAccum = totalDy.coerceAtLeast(0f)
+                    }
+                }
             }
-        } else {
-            Modifier
         }
 
         Scaffold(
@@ -208,7 +277,7 @@ fun LauncherRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val p = drawerProgress.value
+                        val p = readDrawerProgress()
                         val homeScale = lerp(1f, 0.93f, p)
                         scaleX = homeScale
                         scaleY = homeScale
@@ -287,6 +356,7 @@ fun LauncherRoot(
                     onPageDotClick = { targetPage ->
                         coroutineScope.launch { pagerState.animateScrollToPage(targetPage) }
                     },
+                    modifier = Modifier.onSizeChanged { dockHeightPx = it.height },
                 )
             }
         }
@@ -305,23 +375,34 @@ fun LauncherRoot(
                 onAppLongClick = viewModel::showAppActions,
                 onOpenSettings = viewModel::openSettings,
                 onDragCloseDelta = { dy ->
-                    val next = (drawerProgress.value - (dy / dragRangePx)).coerceIn(0f, 1f)
-                    coroutineScope.launch { drawerProgress.snapTo(next) }
+                    val current = readDrawerProgress()
+                    val next = (current - (dy / dragRangePx)).coerceIn(0f, 1f)
+                    dragSnapProgress = next
+                    isDraggingDrawer = true
                 },
                 onDragCloseEnd = { velocityY ->
-                    val shouldClose = drawerProgress.value < 0.72f || velocityY > 900f
+                    val current = readDrawerProgress()
+                    val shouldClose = velocityY > 380f || (velocityY >= -380f && current < 0.78f)
+                    val initialVel = (-velocityY / dragRangePx).coerceIn(-8f, 8f)
+                    lastTargetOpen = !shouldClose
+                    if (shouldClose) {
+                        viewModel.closeDrawer()
+                    } else {
+                        viewModel.openDrawer()
+                    }
                     coroutineScope.launch {
-                        if (shouldClose) {
-                            viewModel.closeDrawer()
-                            drawerProgress.animateTo(0f, PixelMotion.DrawerSpring)
-                        } else {
-                            drawerProgress.animateTo(1f, PixelMotion.DrawerSpring)
-                        }
+                        drawerProgress.snapTo(current)
+                        isDraggingDrawer = false
+                        drawerProgress.animateTo(
+                            targetValue = if (shouldClose) 0f else 1f,
+                            animationSpec = PixelMotion.DrawerSpring,
+                            initialVelocity = initialVel,
+                        )
                     }
                 },
                 onClose = { viewModel.closeDrawer() },
                 modifier = Modifier.graphicsLayer {
-                    val p = drawerProgress.value
+                    val p = readDrawerProgress()
                     translationY = (1f - p) * screenHeightPx
                     alpha = (p * 1.45f).coerceIn(0f, 1f)
                 }
@@ -362,7 +443,7 @@ fun LauncherRoot(
                 onApplySystemWallpaper = viewModel::applySystemWallpaper,
                 onCustomWallpaperPicked = viewModel::onCustomWallpaperPicked,
                 onWallpaperDimChange = viewModel::setWallpaperDim,
-                onDarkThemeChange = viewModel::setDarkTheme,
+                onThemeModeChange = viewModel::setThemeMode,
                 onAccentChange = viewModel::setAccent,
                 onClockStyleChange = viewModel::setClockStyle,
                 onUse24HourChange = viewModel::setUse24Hour,
@@ -467,10 +548,15 @@ private fun WallpaperBackdrop(
                 .fillMaxSize()
                 .drawBehind {
                     val p = zoomProgressProvider()
-                    val color = if (palette.isDark) {
-                        Color.Black.copy(alpha = (dim + p * 0.22f).coerceIn(0f, 0.85f))
+                    val baseDim = if (palette.isDark && wallpaper == WallpaperOption.FROST) {
+                        dim.coerceAtLeast(0.42f)
                     } else {
-                        Color.White.copy(alpha = (dim * 0.55f + p * 0.26f).coerceIn(0f, 0.7f))
+                        dim
+                    }
+                    val color = if (palette.isDark) {
+                        Color.Black.copy(alpha = (baseDim + p * 0.22f).coerceIn(0f, 0.85f))
+                    } else {
+                        Color.White.copy(alpha = (baseDim * 0.55f + p * 0.26f).coerceIn(0f, 0.7f))
                     }
                     drawRect(color)
                 }
