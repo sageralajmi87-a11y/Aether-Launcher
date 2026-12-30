@@ -23,6 +23,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -71,8 +73,13 @@ fun LauncherRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
 
-    // Continuous 1:1 Pixel App Drawer progress (0f = closed, 1f = fully open)
+    // Continuous 1:1 Pixel App Drawer progress (0f = closed, 1f = fully open).
+    // IMPORTANT: never read drawerProgress.value directly in composition body — only inside
+    // derivedStateOf, graphicsLayer {}, and drawBehind {} so dragging causes ZERO recompositions!
     val drawerProgress = remember { Animatable(0f) }
+    val showDrawer by remember { derivedStateOf { drawerProgress.value > 0.005f } }
+    val isDrawerFullyOpen by remember { derivedStateOf { drawerProgress.value > 0.96f } }
+    val canSwipePager by remember { derivedStateOf { drawerProgress.value < 0.05f } }
 
     LaunchedEffect(state.isDrawerOpen) {
         val target = if (state.isDrawerOpen) 1f else 0f
@@ -116,14 +123,13 @@ fun LauncherRoot(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val screenHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
-        val progress = drawerProgress.value
+        val dragRangePx = (screenHeightPx * 0.65f).coerceAtLeast(1f)
 
-        // Wallpaper zooms subtly as you drag the drawer up (classic Pixel depth effect!)
         WallpaperBackdrop(
             wallpaper = state.settings.wallpaper,
             customPath = state.settings.customWallpaperPath,
             dim = state.settings.wallpaperDim,
-            zoomProgress = progress,
+            zoomProgressProvider = { drawerProgress.value },
         )
 
         val homeSwipeModifier = if (
@@ -134,7 +140,7 @@ fun LauncherRoot(
         ) {
             var draggingDrawer by remember { mutableStateOf(false) }
             var downAccum by remember { mutableFloatStateOf(0f) }
-            Modifier.pointerInput(screenHeightPx, state.settings.swipeDownAction) {
+            Modifier.pointerInput(dragRangePx, state.settings.swipeDownAction) {
                 detectVerticalDragGestures(
                     onDragStart = {
                         draggingDrawer = false
@@ -143,7 +149,7 @@ fun LauncherRoot(
                     onVerticalDrag = { _, dragAmount ->
                         if (draggingDrawer || dragAmount < -4f) {
                             draggingDrawer = true
-                            val next = (drawerProgress.value - (dragAmount / (screenHeightPx * 0.65f))).coerceIn(0f, 1f)
+                            val next = (drawerProgress.value - (dragAmount / dragRangePx)).coerceIn(0f, 1f)
                             coroutineScope.launch { drawerProgress.snapTo(next) }
                         } else if (dragAmount > 0f) {
                             downAccum += dragAmount
@@ -202,12 +208,12 @@ fun LauncherRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        // Home recedes gently upward and fades out as the App Drawer pulls up
-                        val homeScale = lerp(1f, 0.92f, progress)
+                        val p = drawerProgress.value
+                        val homeScale = lerp(1f, 0.93f, p)
                         scaleX = homeScale
                         scaleY = homeScale
-                        alpha = (1f - progress * 1.15f).coerceIn(0f, 1f)
-                        translationY = -progress * screenHeightPx * 0.06f
+                        alpha = (1f - p * 1.18f).coerceIn(0f, 1f)
+                        translationY = -p * screenHeightPx * 0.055f
                     }
                     .then(homeSwipeModifier)
             ) {
@@ -216,16 +222,16 @@ fun LauncherRoot(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize(),
-                    userScrollEnabled = progress < 0.05f && !state.isSearchOpen && !state.isSettingsOpen,
+                    userScrollEnabled = canSwipePager && !state.isSearchOpen && !state.isSettingsOpen,
                 ) { page ->
-                    val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                    val clampedAbs = abs(pageOffset).coerceIn(0f, 1f)
                     val pageModifier = Modifier.graphicsLayer {
-                        val scale = lerp(1f, 0.93f, clampedAbs)
+                        val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                        val clampedAbs = abs(pageOffset).coerceIn(0f, 1f)
+                        val scale = lerp(1f, 0.94f, clampedAbs)
                         scaleX = scale
                         scaleY = scale
-                        alpha = lerp(1f, 0.55f, clampedAbs)
-                        translationX = pageOffset * 48f
+                        alpha = lerp(1f, 0.58f, clampedAbs)
+                        translationX = pageOffset * 42f
                     }
                     when (page) {
                         0 -> HomeScreen(
@@ -262,7 +268,7 @@ fun LauncherRoot(
                     }
                 }
 
-                // Stationary Pixel Dock & bottom search bar (never slides with pages)
+                // Stationary Pixel 4-icon Dock & bottom search bar (never slides with pages)
                 QuickDock(
                     dockApps = state.dockApps,
                     iconShape = state.settings.iconShape,
@@ -285,11 +291,11 @@ fun LauncherRoot(
             }
         }
 
-        // Interactive 1:1 Pixel App Drawer (rendered whenever progress > 0)
-        if (progress > 0.005f || state.isDrawerOpen) {
+        // Interactive 1:1 Pixel App Drawer — transforms happen solely on GPU graphicsLayer
+        if (showDrawer || state.isDrawerOpen) {
             AppDrawerOverlay(
                 state = state,
-                isFullyOpen = progress > 0.95f && state.isDrawerOpen,
+                isFullyOpen = isDrawerFullyOpen && state.isDrawerOpen,
                 loadIcon = viewModel::loadIcon,
                 getCachedIcon = viewModel::getCachedIcon,
                 onQueryChange = viewModel::updateDrawerQuery,
@@ -299,7 +305,7 @@ fun LauncherRoot(
                 onAppLongClick = viewModel::showAppActions,
                 onOpenSettings = viewModel::openSettings,
                 onDragCloseDelta = { dy ->
-                    val next = (drawerProgress.value - (dy / (screenHeightPx * 0.65f))).coerceIn(0f, 1f)
+                    val next = (drawerProgress.value - (dy / dragRangePx)).coerceIn(0f, 1f)
                     coroutineScope.launch { drawerProgress.snapTo(next) }
                 },
                 onDragCloseEnd = { velocityY ->
@@ -315,13 +321,13 @@ fun LauncherRoot(
                 },
                 onClose = { viewModel.closeDrawer() },
                 modifier = Modifier.graphicsLayer {
-                    translationY = (1f - progress) * screenHeightPx
-                    alpha = (progress * 1.4f).coerceIn(0f, 1f)
+                    val p = drawerProgress.value
+                    translationY = (1f - p) * screenHeightPx
+                    alpha = (p * 1.45f).coerceIn(0f, 1f)
                 }
             )
         }
 
-        // Universal Search Overlay with smooth Pixel emphasized scale-fade
         AnimatedVisibility(
             visible = state.isSearchOpen,
             enter = fadeIn(PixelMotion.OverlaySpring) + scaleIn(initialScale = 0.95f, animationSpec = PixelMotion.OverlaySpring),
@@ -344,7 +350,6 @@ fun LauncherRoot(
             )
         }
 
-        // Wallpaper & Style / Home Settings Overlay
         AnimatedVisibility(
             visible = state.isSettingsOpen,
             enter = fadeIn(PixelMotion.OverlaySpring) + slideInVertically(initialOffsetY = { it / 5 }),
@@ -423,7 +428,7 @@ private fun WallpaperBackdrop(
     wallpaper: WallpaperOption,
     customPath: String?,
     dim: Float,
-    zoomProgress: Float,
+    zoomProgressProvider: () -> Float,
 ) {
     val palette = AetherColors.palette
     val model: Any? = when {
@@ -449,20 +454,26 @@ private fun WallpaperBackdrop(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val scale = lerp(1f, 1.07f, zoomProgress)
+                        val scale = lerp(1f, 1.07f, zoomProgressProvider())
                         scaleX = scale
                         scaleY = scale
                     },
             )
         }
 
+        // Dynamic dimming computed solely in Draw phase — zero recompositions while dragging!
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    if (palette.isDark) Color.Black.copy(alpha = (dim + zoomProgress * 0.2f).coerceIn(0f, 0.85f))
-                    else Color.White.copy(alpha = (dim * 0.55f + zoomProgress * 0.25f).coerceIn(0f, 0.7f))
-                )
+                .drawBehind {
+                    val p = zoomProgressProvider()
+                    val color = if (palette.isDark) {
+                        Color.Black.copy(alpha = (dim + p * 0.22f).coerceIn(0f, 0.85f))
+                    } else {
+                        Color.White.copy(alpha = (dim * 0.55f + p * 0.26f).coerceIn(0f, 0.7f))
+                    }
+                    drawRect(color)
+                }
         )
         Box(
             modifier = Modifier

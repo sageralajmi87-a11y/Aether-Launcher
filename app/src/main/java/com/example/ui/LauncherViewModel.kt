@@ -7,10 +7,13 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.AetherApplication
 import com.example.data.AppItem
 import com.example.data.AppMetaEntity
@@ -44,6 +47,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
+@Immutable
 data class LauncherUiState(
     val settings: LauncherSettings = LauncherSettings(),
     val allApps: List<AppItem> = emptyList(),
@@ -154,6 +158,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _drawerFilter = MutableStateFlow(DrawerFilterTab.ALL)
     private val _timeTick = MutableStateFlow(System.currentTimeMillis())
     private val _isDefaultLauncher = MutableStateFlow(telemetry.isDefaultLauncher())
+    private val _pulseState = MutableStateFlow(DevicePulse())
     private val _toastEvent = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastEvent: SharedFlow<String> = _toastEvent.asSharedFlow()
 
@@ -191,38 +196,30 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
-    private val coreDataFlow = combine(
-        prefs.settingsFlow,
+    private data class DerivedAppsBundle(
+        val allApps: List<AppItem>,
+        val favorites: List<AppItem>,
+        val dock: List<AppItem>,
+        val hidden: List<AppItem>,
+        val frequent: List<AppItem>,
+        val recent: List<AppItem>,
+        val folders: List<SmartFolder>,
+        val totalLaunches: Int,
+    )
+
+    // Recomputed ONLY when installed packages, Room metadata, or folders change — never on overlay/search drags!
+    private val derivedAppsFlow = combine(
         _rawApps,
         appMetaDao.observeAll(),
         folderDao.observeAll(),
-        _isLoadingApps,
-    ) { settings, raw, metas, folders, loading ->
-        CoreBundle(settings, raw, metas, folders, loading)
-    }
-
-    private data class CoreBundle(
-        val settings: LauncherSettings,
-        val raw: List<InstalledAppRaw>,
-        val metas: List<AppMetaEntity>,
-        val folders: List<FolderEntity>,
-        val loading: Boolean,
-    )
-
-    val uiState: StateFlow<LauncherUiState> = combine(
-        coreDataFlow,
-        overlayFlow,
-        telemetry.torchOn,
-        telemetry.hasTorch,
-        combine(_timeTick, _isDefaultLauncher) { t, d -> t to d }
-    ) { core, ov, torchOn, hasTorch, (tick, isDefault) ->
-        val metaByPkg = core.metas.associateBy { it.packageName }
-        val appItems = core.raw.map { raw ->
-            val m = metaByPkg[raw.packageName]
+    ) { raw, metas, folders ->
+        val metaByPkg = metas.associateBy { it.packageName }
+        val appItems = raw.map { r ->
+            val m = metaByPkg[r.packageName]
             AppItem(
-                packageName = raw.packageName,
-                activityName = raw.activityName,
-                originalLabel = raw.label,
+                packageName = r.packageName,
+                activityName = r.activityName,
+                originalLabel = r.label,
                 customLabel = m?.customLabel,
                 isFavorite = m?.isFavorite ?: false,
                 favoriteOrder = m?.favoriteOrder ?: Int.MAX_VALUE,
@@ -232,9 +229,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 launchCount = m?.launchCount ?: 0,
                 lastLaunchedAt = m?.lastLaunchedAt ?: 0L,
                 folderId = m?.folderId,
-                firstInstallTime = raw.firstInstallTime,
-                versionName = raw.versionName,
-                isSystemApp = raw.isSystemApp,
+                firstInstallTime = r.firstInstallTime,
+                versionName = r.versionName,
+                isSystemApp = r.isSystemApp,
             )
         }
         val favorites = appItems.filter { it.isFavorite && !it.isHidden }
@@ -250,7 +247,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val recent = appItems.filter { !it.isHidden }
             .sortedByDescending { it.firstInstallTime }
             .take(8)
-        val smartFolders = core.folders.map { entity ->
+        val smartFolders = folders.map { entity ->
             SmartFolder(
                 id = entity.id,
                 name = entity.name,
@@ -261,27 +258,66 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     .sortedBy { it.displayLabel.lowercase() }
             )
         }
-        val totalLaunches = core.metas.sumOf { it.launchCount }
-        val pulse = telemetry.readDevicePulse(
-            totalInstalledApps = appItems.size,
-            totalLaunches = totalLaunches
+        DerivedAppsBundle(
+            allApps = appItems,
+            favorites = favorites,
+            dock = dock,
+            hidden = hidden,
+            frequent = frequent,
+            recent = recent,
+            folders = smartFolders,
+            totalLaunches = metas.sumOf { it.launchCount },
         )
+    }
+
+    private data class CoreBundle(
+        val settings: LauncherSettings,
+        val apps: DerivedAppsBundle,
+        val pulse: DevicePulse,
+        val loading: Boolean,
+    )
+
+    private val coreDataFlow = combine(
+        prefs.settingsFlow,
+        derivedAppsFlow,
+        _pulseState,
+        _isLoadingApps,
+    ) { settings, apps, pulse, loading ->
+        CoreBundle(
+            settings = settings,
+            apps = apps,
+            pulse = pulse.copy(
+                totalInstalledApps = apps.allApps.size,
+                totalLaunches = apps.totalLaunches,
+            ),
+            loading = loading,
+        )
+    }
+
+    val uiState: StateFlow<LauncherUiState> = combine(
+        coreDataFlow,
+        overlayFlow,
+        telemetry.torchOn,
+        telemetry.hasTorch,
+        combine(_timeTick, _isDefaultLauncher) { t, d -> t to d }
+    ) { core, ov, torchOn, hasTorch, (tick, isDefault) ->
+        val apps = core.apps
         LauncherUiState(
             settings = core.settings,
-            allApps = appItems,
-            favoriteApps = favorites,
-            dockApps = dock,
-            hiddenApps = hidden,
-            frequentApps = frequent,
-            recentApps = recent,
-            folders = smartFolders,
-            pulse = pulse,
+            allApps = apps.allApps,
+            favoriteApps = apps.favorites,
+            dockApps = apps.dock,
+            hiddenApps = apps.hidden,
+            frequentApps = apps.frequent,
+            recentApps = apps.recent,
+            folders = apps.folders,
+            pulse = core.pulse,
             isLoadingApps = core.loading,
             isDrawerOpen = ov.isDrawerOpen,
             isSearchOpen = ov.isSearchOpen,
             isSettingsOpen = ov.isSettingsOpen,
             activeFolderId = ov.activeFolderId,
-            selectedAppForAction = ov.selectedAppPkg?.let { pkg -> appItems.firstOrNull { it.packageName == pkg } },
+            selectedAppForAction = ov.selectedAppPkg?.let { pkg -> apps.allApps.firstOrNull { it.packageName == pkg } },
             searchQuery = ov.searchQuery,
             drawerQuery = ov.drawerQuery,
             drawerFilter = ov.drawerFilter,
@@ -333,10 +369,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun refreshPulseAsync() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pulse = telemetry.readDevicePulse(
+                totalInstalledApps = _rawApps.value.size,
+                totalLaunches = _pulseState.value.totalLaunches,
+            )
+            _pulseState.value = pulse
+        }
+    }
+
     private fun startClockTicker() {
         viewModelScope.launch {
             while (isActive) {
                 _timeTick.value = System.currentTimeMillis()
+                refreshPulseAsync()
                 val cal = Calendar.getInstance()
                 val millisToNextMinute = ((60 - cal.get(Calendar.SECOND)) * 1000L - cal.get(Calendar.MILLISECOND)).coerceAtLeast(1000L)
                 delay(millisToNextMinute)
@@ -357,12 +404,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             _isLoadingApps.value = false
             _isDefaultLauncher.value = telemetry.isDefaultLauncher()
             _timeTick.value = System.currentTimeMillis()
+            refreshPulseAsync()
+            // Pre-warm all installed app icons into LRU cache in background for instant 120fps drawer open & scroll
+            launch(Dispatchers.IO) {
+                appDiscovery.prewarmIcons(apps.map { it.packageName })
+            }
         }
     }
 
     fun refreshSystemStatus() {
         _isDefaultLauncher.value = telemetry.isDefaultLauncher()
         _timeTick.value = System.currentTimeMillis()
+        refreshPulseAsync()
     }
 
     suspend fun loadIcon(packageName: String): ImageBitmap? = appDiscovery.getAppIcon(packageName)

@@ -1,6 +1,7 @@
 package com.example.data
 
 import androidx.annotation.DrawableRes
+import androidx.compose.runtime.Immutable
 import com.example.R
 import com.example.ui.theme.AccentOption
 
@@ -85,6 +86,7 @@ enum class WallpaperTarget(val label: String) {
     BOTH("Home & lock screens"),
 }
 
+@Immutable
 data class LauncherSettings(
     val isDarkTheme: Boolean = false,
     val accent: AccentOption = AccentOption.PIXEL_BLUE,
@@ -107,6 +109,7 @@ data class LauncherSettings(
     val autoSeedCompleted: Boolean = false,
 )
 
+@Immutable
 data class AppItem(
     val packageName: String,
     val activityName: String,
@@ -134,6 +137,7 @@ data class AppItem(
         }
 }
 
+@Immutable
 data class SmartFolder(
     val id: Long,
     val name: String,
@@ -143,6 +147,7 @@ data class SmartFolder(
     val apps: List<AppItem> = emptyList(),
 )
 
+@Immutable
 data class DevicePulse(
     val batteryPercent: Int = 0,
     val isCharging: Boolean = false,

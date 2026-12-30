@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,7 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -33,6 +30,10 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AppItem
 import com.example.data.IconShapeOption
 import com.example.ui.theme.AetherColors
+
+private val DesaturatedColorFilter = ColorFilter.colorMatrix(
+    ColorMatrix().apply { setToSaturation(0f) }
+)
 
 fun IconShapeOption.toComposeShape(): Shape = when (this) {
     IconShapeOption.CIRCLE -> CircleShape
@@ -46,6 +47,11 @@ fun IconShapeOption.toComposeShape(): Shape = when (this) {
     )
 }
 
+/**
+ * High-performance app icon renderer:
+ * - Zero Crossfade layers and zero per-icon GPU shadows for silky 60/120fps scrolling
+ * - Reuses pre-warmed LRU ImageBitmap cache immediately on first composition
+ */
 @Composable
 fun AppIconView(
     app: AppItem,
@@ -60,64 +66,41 @@ fun AppIconView(
     val shape = remember(iconShape) { iconShape.toComposeShape() }
     var bitmap by remember(app.packageName) { mutableStateOf(getCachedIcon(app.packageName)) }
 
-    LaunchedEffect(app.packageName) {
-        if (bitmap == null) {
+    if (bitmap == null) {
+        LaunchedEffect(app.packageName) {
             bitmap = loadIcon(app.packageName)
         }
     }
 
-    // Authentic Pixel Material You Themed Icon filter (desaturates inside tonal primaryContainer disc)
-    val themedFilter = remember(monochrome) {
-        if (monochrome) {
-            val matrix = ColorMatrix().apply { setToSaturation(0f) }
-            ColorFilter.colorMatrix(matrix)
-        } else {
-            null
-        }
-    }
-
-    val containerBg = if (monochrome) palette.accentSoft else Color.White.copy(alpha = 0.96f)
+    val containerBg = if (monochrome) palette.accentSoft else Color.White.copy(alpha = 0.94f)
+    val icon = bitmap
 
     Box(
         modifier = modifier
             .size(size)
-            .shadow(
-                elevation = if (monochrome) 0.dp else 1.5.dp,
-                shape = shape,
-                ambientColor = Color.Black.copy(alpha = 0.14f),
-                spotColor = Color.Black.copy(alpha = 0.14f),
-            )
             .clip(shape)
             .background(containerBg),
         contentAlignment = Alignment.Center,
     ) {
-        Crossfade(targetState = bitmap, label = "app_icon_fade") { icon ->
-            if (icon != null) {
-                Image(
-                    bitmap = icon,
-                    contentDescription = app.displayLabel,
-                    contentScale = ContentScale.Crop,
-                    colorFilter = themedFilter,
-                    alpha = if (monochrome) 0.85f else 1f,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(if (monochrome) Modifier.padding(2.dp).clip(shape) else Modifier)
-                )
-            } else {
-                Surface(
-                    shape = shape,
-                    color = palette.accentSoft,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = app.displayLabel.take(1).uppercase(),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.accent
-                        )
-                    }
+        if (icon != null) {
+            Image(
+                bitmap = icon,
+                contentDescription = app.displayLabel,
+                contentScale = ContentScale.Crop,
+                colorFilter = if (monochrome) DesaturatedColorFilter else null,
+                alpha = if (monochrome) 0.85f else 1f,
+                modifier = if (monochrome) {
+                    Modifier.fillMaxSize().padding(2.dp).clip(shape)
+                } else {
+                    Modifier.fillMaxSize()
                 }
-            }
+            )
+        } else {
+            Text(
+                text = app.displayLabel.take(1).uppercase(),
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.accent
+            )
         }
     }
 }

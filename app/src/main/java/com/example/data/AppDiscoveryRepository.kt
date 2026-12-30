@@ -34,7 +34,7 @@ data class InstalledAppRaw(
 class AppDiscoveryRepository(private val context: Context) {
 
     private val packageManager: PackageManager = context.packageManager
-    private val iconCache = LruCache<String, ImageBitmap>(180)
+    private val iconCache = LruCache<String, ImageBitmap>(250)
     private val selfPackage: String = context.packageName
 
     suspend fun loadInstalledApps(): List<InstalledAppRaw> = withContext(Dispatchers.IO) {
@@ -86,9 +86,18 @@ class AppDiscoveryRepository(private val context: Context) {
         iconCache.get(packageName)?.let { return@withContext it }
         val drawable = runCatching { packageManager.getApplicationIcon(packageName) }.getOrNull()
             ?: return@withContext null
-        val bitmap = drawableToBitmap(drawable, sizePx = 160).asImageBitmap()
+        val bitmap = drawableToBitmap(drawable, sizePx = 120).asImageBitmap()
         iconCache.put(packageName, bitmap)
         bitmap
+    }
+
+    suspend fun prewarmIcons(packageNames: List<String>) = withContext(Dispatchers.IO) {
+        for (pkg in packageNames) {
+            if (iconCache.get(pkg) != null) continue
+            val drawable = runCatching { packageManager.getApplicationIcon(pkg) }.getOrNull() ?: continue
+            val bitmap = drawableToBitmap(drawable, sizePx = 120).asImageBitmap()
+            iconCache.put(pkg, bitmap)
+        }
     }
 
     fun getCachedIcon(packageName: String): ImageBitmap? = iconCache.get(packageName)

@@ -17,18 +17,18 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Ensure debug keystore exists
+      - name: Ensure signing keystores exist
         run: |
-          if [ ! -f debug.keystore ]; then
+          if [ ! -f my-upload-key.jks ]; then
             keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
+              -keystore my-upload-key.jks \
+              -storepass aetherpass \
+              -alias upload \
+              -keypass aetherpass \
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+              -dname "CN=Aether Launcher,O=Aether,C=US"
           fi
 
       - name: Setup Gradle
@@ -43,12 +43,16 @@ jobs:
             chmod +x gradlew
           fi
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: Build Optimized Release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: aetherpass
+          KEY_PASSWORD: aetherpass
+        run: ./gradlew :app:assembleRelease --stacktrace
 
-      - name: Upload Debug APK
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: aether-launcher-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: aether-launcher-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

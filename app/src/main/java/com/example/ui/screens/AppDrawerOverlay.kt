@@ -168,7 +168,7 @@ fun AppDrawerOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .then(if (!isFullyOpen) Modifier.clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) else Modifier)
             .background(palette.backdrop)
             .nestedScroll(drawerNestedScroll)
             .statusBarsPadding()
@@ -379,13 +379,16 @@ fun AppDrawerOverlay(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (showSuggestions) {
-                        items(suggestedApps, key = { "suggested_${it.packageName}" }) { app ->
+                        items(
+                            items = suggestedApps,
+                            key = { "suggested_${it.packageName}" },
+                            contentType = { "app_cell" },
+                        ) { app ->
                             DrawerAppCell(
                                 app = app,
                                 iconShape = state.settings.iconShape,
                                 iconScale = state.settings.iconScale,
                                 monochrome = state.settings.monochromeIcons,
-                                hapticsEnabled = state.settings.hapticsEnabled,
                                 loadIcon = loadIcon,
                                 getCachedIcon = getCachedIcon,
                                 onClick = { onAppClick(app) },
@@ -401,13 +404,16 @@ fun AppDrawerOverlay(
                         }
                     }
 
-                    items(apps, key = { it.packageName }) { app ->
+                    items(
+                        items = apps,
+                        key = { it.packageName },
+                        contentType = { "app_cell" },
+                    ) { app ->
                         DrawerAppCell(
                             app = app,
                             iconShape = state.settings.iconShape,
                             iconScale = state.settings.iconScale,
                             monochrome = state.settings.monochromeIcons,
-                            hapticsEnabled = state.settings.hapticsEnabled,
                             loadIcon = loadIcon,
                             getCachedIcon = getCachedIcon,
                             onClick = { onAppClick(app) },
@@ -432,7 +438,6 @@ private fun DrawerAppCell(
     iconShape: com.example.data.IconShapeOption,
     iconScale: Float,
     monochrome: Boolean,
-    hapticsEnabled: Boolean,
     loadIcon: suspend (String) -> ImageBitmap?,
     getCachedIcon: (String) -> ImageBitmap?,
     onClick: () -> Unit,
@@ -443,7 +448,6 @@ private fun DrawerAppCell(
     val iconSize = (54f * iconScale).dp
     Column(
         modifier = Modifier
-            .pixelPressScale(hapticsEnabled = hapticsEnabled)
             .clip(RoundedCornerShape(18.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 4.dp, horizontal = 4.dp)
