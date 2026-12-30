@@ -1,0 +1,481 @@
+package com.example.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.SwipeDownAction
+import com.example.data.WallpaperOption
+import com.example.ui.components.AppActionSheet
+import com.example.ui.components.CreateFolderDialog
+import com.example.ui.components.FolderModal
+import com.example.ui.components.PixelMotion
+import com.example.ui.components.QuickDock
+import com.example.ui.screens.AppDrawerOverlay
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.HubScreen
+import com.example.ui.screens.SettingsOverlay
+import com.example.ui.screens.SpotlightOverlay
+import com.example.ui.theme.AetherColors
+import kotlinx.coroutines.launch
+import java.io.File
+import kotlin.math.abs
+
+@Composable
+fun LauncherRoot(
+    state: LauncherUiState,
+    viewModel: LauncherViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+
+    // Continuous 1:1 Pixel App Drawer progress (0f = closed, 1f = fully open)
+    val drawerProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(state.isDrawerOpen) {
+        val target = if (state.isDrawerOpen) 1f else 0f
+        if (drawerProgress.value != target) {
+            drawerProgress.animateTo(target, animationSpec = PixelMotion.DrawerSpring)
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.toastEvent.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.homeResetEvent.collect {
+            pagerState.animateScrollToPage(0)
+        }
+    }
+
+    BackHandler(
+        enabled = state.selectedAppForAction != null ||
+            state.activeFolderId != null ||
+            showCreateFolderDialog ||
+            state.isSettingsOpen ||
+            state.isSearchOpen ||
+            state.isDrawerOpen ||
+            pagerState.currentPage != 0
+    ) {
+        when {
+            state.selectedAppForAction != null -> viewModel.dismissAppActions()
+            showCreateFolderDialog -> showCreateFolderDialog = false
+            state.activeFolderId != null -> viewModel.closeFolder()
+            state.isSettingsOpen -> viewModel.closeSettings()
+            state.isSearchOpen -> viewModel.closeSearch()
+            state.isDrawerOpen -> viewModel.closeDrawer()
+            pagerState.currentPage != 0 -> coroutineScope.launch { pagerState.animateScrollToPage(0) }
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val screenHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+        val progress = drawerProgress.value
+
+        // Wallpaper zooms subtly as you drag the drawer up (classic Pixel depth effect!)
+        WallpaperBackdrop(
+            wallpaper = state.settings.wallpaper,
+            customPath = state.settings.customWallpaperPath,
+            dim = state.settings.wallpaperDim,
+            zoomProgress = progress,
+        )
+
+        val homeSwipeModifier = if (
+            !state.isDrawerOpen &&
+            !state.isSearchOpen &&
+            !state.isSettingsOpen &&
+            state.activeFolderId == null
+        ) {
+            var draggingDrawer by remember { mutableStateOf(false) }
+            var downAccum by remember { mutableFloatStateOf(0f) }
+            Modifier.pointerInput(screenHeightPx, state.settings.swipeDownAction) {
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        draggingDrawer = false
+                        downAccum = 0f
+                    },
+                    onVerticalDrag = { _, dragAmount ->
+                        if (draggingDrawer || dragAmount < -4f) {
+                            draggingDrawer = true
+                            val next = (drawerProgress.value - (dragAmount / (screenHeightPx * 0.65f))).coerceIn(0f, 1f)
+                            coroutineScope.launch { drawerProgress.snapTo(next) }
+                        } else if (dragAmount > 0f) {
+                            downAccum += dragAmount
+                        }
+                    },
+                    onDragEnd = {
+                        if (draggingDrawer) {
+                            val shouldOpen = drawerProgress.value > 0.28f
+                            coroutineScope.launch {
+                                if (shouldOpen) {
+                                    viewModel.openDrawer()
+                                    drawerProgress.animateTo(1f, PixelMotion.DrawerSpring)
+                                } else {
+                                    drawerProgress.animateTo(0f, PixelMotion.DrawerSpring)
+                                }
+                            }
+                        } else if (downAccum > 100f) {
+                            when (state.settings.swipeDownAction) {
+                                SwipeDownAction.SEARCH -> viewModel.openSearch()
+                                SwipeDownAction.SETTINGS -> viewModel.openSettings()
+                                SwipeDownAction.NONE -> {}
+                            }
+                        }
+                        draggingDrawer = false
+                        downAccum = 0f
+                    },
+                    onDragCancel = {
+                        if (draggingDrawer) {
+                            coroutineScope.launch {
+                                drawerProgress.animateTo(
+                                    if (state.isDrawerOpen) 1f else 0f,
+                                    PixelMotion.DrawerSpring
+                                )
+                            }
+                        }
+                        draggingDrawer = false
+                        downAccum = 0f
+                    }
+                )
+            }
+        } else {
+            Modifier
+        }
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(bottom = 140.dp),
+                )
+            },
+        ) { innerPadding ->
+            val _unused = innerPadding
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        // Home recedes gently upward and fades out as the App Drawer pulls up
+                        val homeScale = lerp(1f, 0.92f, progress)
+                        scaleX = homeScale
+                        scaleY = homeScale
+                        alpha = (1f - progress * 1.15f).coerceIn(0f, 1f)
+                        translationY = -progress * screenHeightPx * 0.06f
+                    }
+                    .then(homeSwipeModifier)
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    userScrollEnabled = progress < 0.05f && !state.isSearchOpen && !state.isSettingsOpen,
+                ) { page ->
+                    val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                    val clampedAbs = abs(pageOffset).coerceIn(0f, 1f)
+                    val pageModifier = Modifier.graphicsLayer {
+                        val scale = lerp(1f, 0.93f, clampedAbs)
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = lerp(1f, 0.55f, clampedAbs)
+                        translationX = pageOffset * 48f
+                    }
+                    when (page) {
+                        0 -> HomeScreen(
+                            state = state,
+                            loadIcon = viewModel::loadIcon,
+                            getCachedIcon = viewModel::getCachedIcon,
+                            onAppClick = viewModel::launchApp,
+                            onAppLongClick = viewModel::showAppActions,
+                            onFolderClick = viewModel::openFolder,
+                            onCreateFolderClick = { showCreateFolderDialog = true },
+                            onOpenDrawer = viewModel::openDrawer,
+                            onOpenSearch = viewModel::openSearch,
+                            onOpenSettings = viewModel::openSettings,
+                            onOpenHub = { coroutineScope.launch { pagerState.animateScrollToPage(1) } },
+                            onClockClick = viewModel::openClock,
+                            onOpenCamera = viewModel::openCamera,
+                            modifier = pageModifier,
+                        )
+                        1 -> HubScreen(
+                            state = state,
+                            loadIcon = viewModel::loadIcon,
+                            getCachedIcon = viewModel::getCachedIcon,
+                            onAppClick = viewModel::launchApp,
+                            onAppLongClick = viewModel::showAppActions,
+                            onBackToHome = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
+                            onOpenDrawer = viewModel::openDrawer,
+                            onOpenSearch = viewModel::openSearch,
+                            onOpenCamera = viewModel::openCamera,
+                            onClockClick = viewModel::openClock,
+                            onOpenSystemSetting = viewModel::openSystemSetting,
+                            onOpenDefaultHome = viewModel::openDefaultHomeSettings,
+                            modifier = pageModifier,
+                        )
+                    }
+                }
+
+                // Stationary Pixel Dock & bottom search bar (never slides with pages)
+                QuickDock(
+                    dockApps = state.dockApps,
+                    iconShape = state.settings.iconShape,
+                    iconScale = state.settings.iconScale,
+                    monochrome = state.settings.monochromeIcons,
+                    hapticsEnabled = state.settings.hapticsEnabled,
+                    loadIcon = viewModel::loadIcon,
+                    getCachedIcon = viewModel::getCachedIcon,
+                    onAppClick = viewModel::launchApp,
+                    onAppLongClick = viewModel::showAppActions,
+                    onOpenDrawer = viewModel::openDrawer,
+                    onOpenSearch = viewModel::openSearch,
+                    onOpenCamera = viewModel::openCamera,
+                    currentPage = pagerState.currentPage,
+                    pageCount = pagerState.pageCount,
+                    onPageDotClick = { targetPage ->
+                        coroutineScope.launch { pagerState.animateScrollToPage(targetPage) }
+                    },
+                )
+            }
+        }
+
+        // Interactive 1:1 Pixel App Drawer (rendered whenever progress > 0)
+        if (progress > 0.005f || state.isDrawerOpen) {
+            AppDrawerOverlay(
+                state = state,
+                isFullyOpen = progress > 0.95f && state.isDrawerOpen,
+                loadIcon = viewModel::loadIcon,
+                getCachedIcon = viewModel::getCachedIcon,
+                onQueryChange = viewModel::updateDrawerQuery,
+                onFilterChange = viewModel::setDrawerFilter,
+                onSortChange = viewModel::setDrawerSort,
+                onAppClick = viewModel::launchApp,
+                onAppLongClick = viewModel::showAppActions,
+                onOpenSettings = viewModel::openSettings,
+                onDragCloseDelta = { dy ->
+                    val next = (drawerProgress.value - (dy / (screenHeightPx * 0.65f))).coerceIn(0f, 1f)
+                    coroutineScope.launch { drawerProgress.snapTo(next) }
+                },
+                onDragCloseEnd = { velocityY ->
+                    val shouldClose = drawerProgress.value < 0.72f || velocityY > 900f
+                    coroutineScope.launch {
+                        if (shouldClose) {
+                            viewModel.closeDrawer()
+                            drawerProgress.animateTo(0f, PixelMotion.DrawerSpring)
+                        } else {
+                            drawerProgress.animateTo(1f, PixelMotion.DrawerSpring)
+                        }
+                    }
+                },
+                onClose = { viewModel.closeDrawer() },
+                modifier = Modifier.graphicsLayer {
+                    translationY = (1f - progress) * screenHeightPx
+                    alpha = (progress * 1.4f).coerceIn(0f, 1f)
+                }
+            )
+        }
+
+        // Universal Search Overlay with smooth Pixel emphasized scale-fade
+        AnimatedVisibility(
+            visible = state.isSearchOpen,
+            enter = fadeIn(PixelMotion.OverlaySpring) + scaleIn(initialScale = 0.95f, animationSpec = PixelMotion.OverlaySpring),
+            exit = fadeOut(PixelMotion.OverlaySpring) + scaleOut(targetScale = 0.96f, animationSpec = PixelMotion.OverlaySpring),
+        ) {
+            SpotlightOverlay(
+                state = state,
+                loadIcon = viewModel::loadIcon,
+                getCachedIcon = viewModel::getCachedIcon,
+                onQueryChange = viewModel::updateSearchQuery,
+                onAppClick = viewModel::launchApp,
+                onAppLongClick = viewModel::showAppActions,
+                onFolderClick = viewModel::openFolder,
+                onWebSearch = viewModel::webSearch,
+                onPlayStoreSearch = viewModel::playStoreSearch,
+                onCopyToast = { msg ->
+                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                },
+                onClose = viewModel::closeSearch,
+            )
+        }
+
+        // Wallpaper & Style / Home Settings Overlay
+        AnimatedVisibility(
+            visible = state.isSettingsOpen,
+            enter = fadeIn(PixelMotion.OverlaySpring) + slideInVertically(initialOffsetY = { it / 5 }),
+            exit = fadeOut(PixelMotion.OverlaySpring) + slideOutVertically(targetOffsetY = { it / 5 }),
+        ) {
+            SettingsOverlay(
+                state = state,
+                onClose = viewModel::closeSettings,
+                onSelectWallpaper = viewModel::setWallpaper,
+                onApplySystemWallpaper = viewModel::applySystemWallpaper,
+                onCustomWallpaperPicked = viewModel::onCustomWallpaperPicked,
+                onWallpaperDimChange = viewModel::setWallpaperDim,
+                onDarkThemeChange = viewModel::setDarkTheme,
+                onAccentChange = viewModel::setAccent,
+                onClockStyleChange = viewModel::setClockStyle,
+                onUse24HourChange = viewModel::setUse24Hour,
+                onGridColumnsChange = viewModel::setGridColumns,
+                onIconShapeChange = viewModel::setIconShape,
+                onIconScaleChange = viewModel::setIconScale,
+                onMonochromeChange = viewModel::setMonochromeIcons,
+                onShowLabelsChange = viewModel::setShowAppLabels,
+                onSwipeDownActionChange = viewModel::setSwipeDownAction,
+                onHapticsChange = viewModel::setHapticsEnabled,
+                onAutoFocusDrawerChange = viewModel::setAutoFocusDrawerSearch,
+                onUnhideApp = viewModel::toggleHidden,
+                onOpenDefaultHome = viewModel::openDefaultHomeSettings,
+                onResetLauncher = viewModel::resetLauncher,
+            )
+        }
+
+        state.activeFolder?.let { folder ->
+            FolderModal(
+                folder = folder,
+                iconShape = state.settings.iconShape,
+                monochrome = state.settings.monochromeIcons,
+                loadIcon = viewModel::loadIcon,
+                getCachedIcon = viewModel::getCachedIcon,
+                onDismiss = viewModel::closeFolder,
+                onAppClick = viewModel::launchApp,
+                onAppLongClick = viewModel::showAppActions,
+                onDeleteFolder = viewModel::deleteFolder,
+            )
+        }
+
+        if (showCreateFolderDialog) {
+            CreateFolderDialog(
+                onDismiss = { showCreateFolderDialog = false },
+                onCreate = viewModel::createFolder,
+            )
+        }
+
+        state.selectedAppForAction?.let { app ->
+            AppActionSheet(
+                app = app,
+                folders = state.folders,
+                iconShape = state.settings.iconShape,
+                monochrome = state.settings.monochromeIcons,
+                loadIcon = viewModel::loadIcon,
+                getCachedIcon = viewModel::getCachedIcon,
+                onDismiss = viewModel::dismissAppActions,
+                onLaunch = viewModel::launchApp,
+                onToggleFavorite = viewModel::toggleFavorite,
+                onToggleDock = viewModel::toggleDock,
+                onMoveToFolder = viewModel::moveAppToFolder,
+                onRename = viewModel::renameApp,
+                onToggleHidden = viewModel::toggleHidden,
+                onAppInfo = viewModel::openAppInfo,
+                onUninstall = viewModel::uninstallApp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WallpaperBackdrop(
+    wallpaper: WallpaperOption,
+    customPath: String?,
+    dim: Float,
+    zoomProgress: Float,
+) {
+    val palette = AetherColors.palette
+    val model: Any? = when {
+        wallpaper == WallpaperOption.SYSTEM -> null
+        wallpaper == WallpaperOption.CUSTOM && !customPath.isNullOrBlank() -> File(customPath).takeIf { it.exists() }
+            ?: WallpaperOption.FROST.resId
+        else -> wallpaper.resId ?: WallpaperOption.FROST.resId
+    }
+    val previewPainter = if (LocalInspectionMode.current && model is Int) {
+        painterResource(model)
+    } else {
+        null
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (wallpaper != WallpaperOption.SYSTEM && model != null) {
+            AsyncImage(
+                model = model,
+                contentDescription = stringResource(R.string.content_desc_wallpaper),
+                placeholder = previewPainter,
+                error = previewPainter,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val scale = lerp(1f, 1.07f, zoomProgress)
+                        scaleX = scale
+                        scaleY = scale
+                    },
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    if (palette.isDark) Color.Black.copy(alpha = (dim + zoomProgress * 0.2f).coerceIn(0f, 0.85f))
+                    else Color.White.copy(alpha = (dim * 0.55f + zoomProgress * 0.25f).coerceIn(0f, 0.7f))
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            palette.scrimTop,
+                            Color.Transparent,
+                            palette.scrimBottom,
+                        )
+                    )
+                )
+        )
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Aether Launcher",
+  "description": "An editorial minimalist Android home launcher with live clock, glass dock, smart folders, A-Z drawer scrubber, instant search calculator, and deep visual customization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

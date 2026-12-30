@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aether</string>
+    <string name="content_desc_wallpaper">Current launcher wallpaper</string>
+    <string name="content_desc_search">Search apps, folders, and math</string>
+    <string name="content_desc_settings">Launcher studio settings</string>
+    <string name="content_desc_drawer">Open app drawer</string>
+    <string name="content_desc_close">Close</string>
+    <string name="content_desc_flashlight">Toggle flashlight</string>
+    <string name="content_desc_camera">Open camera</string>
+    <string name="content_desc_zen">Toggle zen clock mode</string>
+    <string name="content_desc_hub">Open hub and insights</string>
+    <string name="content_desc_home">Return to home screen</string>
+    <string name="content_desc_add_folder">Create folder</string>
+    <string name="content_desc_back">Navigate back</string>
+</resources>
