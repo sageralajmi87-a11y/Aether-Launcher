@@ -22,6 +22,7 @@ import com.example.data.DrawerFilterTab
 import com.example.data.DrawerSortOption
 import com.example.data.FolderEntity
 import com.example.data.HomeLayoutStyle
+import com.example.data.IconPackInfo
 import com.example.data.IconShapeOption
 import com.example.data.InstalledAppRaw
 import com.example.data.LauncherSettings
@@ -70,6 +71,8 @@ data class LauncherUiState(
     val isTorchOn: Boolean = false,
     val hasTorch: Boolean = false,
     val isDefaultLauncher: Boolean = false,
+    val installedIconPacks: List<IconPackInfo> = emptyList(),
+    val iconPackVersion: Int = 0,
     val timeTickMillis: Long = System.currentTimeMillis(),
 ) {
     val activeFolder: SmartFolder?
@@ -159,6 +162,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _timeTick = MutableStateFlow(System.currentTimeMillis())
     private val _isDefaultLauncher = MutableStateFlow(telemetry.isDefaultLauncher())
     private val _pulseState = MutableStateFlow(DevicePulse())
+    private val _installedIconPacks = MutableStateFlow<List<IconPackInfo>>(emptyList())
+    private val _iconPackVersion = MutableStateFlow(0)
     private val _toastEvent = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastEvent: SharedFlow<String> = _toastEvent.asSharedFlow()
 
@@ -294,13 +299,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    private val iconPackBundleFlow = combine(_installedIconPacks, _iconPackVersion) { packs, ver ->
+        packs to ver
+    }
+
     val uiState: StateFlow<LauncherUiState> = combine(
         coreDataFlow,
         overlayFlow,
         telemetry.torchOn,
         telemetry.hasTorch,
-        combine(_timeTick, _isDefaultLauncher) { t, d -> t to d }
-    ) { core, ov, torchOn, hasTorch, (tick, isDefault) ->
+        combine(_timeTick, _isDefaultLauncher, iconPackBundleFlow) { t, d, ip -> Triple(t, d, ip) }
+    ) { core, ov, torchOn, hasTorch, (tick, isDefault, packBundle) ->
         val apps = core.apps
         LauncherUiState(
             settings = core.settings,
@@ -324,6 +333,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             isTorchOn = torchOn,
             hasTorch = hasTorch,
             isDefaultLauncher = isDefault,
+            installedIconPacks = packBundle.first,
+            iconPackVersion = packBundle.second,
             timeTickMillis = tick,
         )
     }.stateIn(
@@ -400,15 +411,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 appDiscovery.seedInitialLayoutIfNeeded(apps, appMetaDao, folderDao)
                 prefs.markAutoSeedCompleted()
             }
+            if (!currentSettings.iconPackPackage.isNullOrBlank()) {
+                val ok = appDiscovery.applyIconPack(currentSettings.iconPackPackage)
+                if (!ok) {
+                    prefs.setIconPack(null)
+                }
+                _iconPackVersion.value = _iconPackVersion.value + 1
+            }
             _rawApps.value = apps
             _isLoadingApps.value = false
             _isDefaultLauncher.value = telemetry.isDefaultLauncher()
             _timeTick.value = System.currentTimeMillis()
             refreshPulseAsync()
-            // Pre-warm all installed app icons into LRU cache in background for instant 120fps drawer open & scroll
+            // Pre-warm all installed app icons & discover installed icon packs in background
             launch(Dispatchers.IO) {
                 appDiscovery.prewarmIcons(apps.map { it.packageName })
+                _installedIconPacks.value = appDiscovery.getInstalledIconPacks()
             }
+        }
+    }
+
+    fun refreshIconPacks() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _installedIconPacks.value = appDiscovery.getInstalledIconPacks()
         }
     }
 
@@ -531,6 +556,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _isSearchOpen.value = false
         _activeFolderId.value = null
         _isSettingsOpen.value = true
+        refreshIconPacks()
     }
 
     fun closeSettings() {
@@ -681,6 +707,28 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setGridColumns(cols: Int) = viewModelScope.launch { prefs.setGridColumns(cols) }
     fun setIconShape(shape: IconShapeOption) = viewModelScope.launch { prefs.setIconShape(shape) }
     fun setIconScale(scale: Float) = viewModelScope.launch { prefs.setIconScale(scale) }
+    fun setIconPack(packageName: String?) {
+        viewModelScope.launch {
+            val loaded = appDiscovery.applyIconPack(packageName)
+            if (packageName.isNullOrBlank()) {
+                prefs.setIconPack(null)
+                _iconPackVersion.value = _iconPackVersion.value + 1
+                _toastEvent.tryEmit("Restored system icons")
+            } else if (loaded) {
+                prefs.setIconPack(packageName)
+                _iconPackVersion.value = _iconPackVersion.value + 1
+                val label = _installedIconPacks.value.firstOrNull { it.packageName == packageName }?.label ?: "Icon pack"
+                _toastEvent.tryEmit("Applied $label")
+            } else {
+                prefs.setIconPack(null)
+                _iconPackVersion.value = _iconPackVersion.value + 1
+                _toastEvent.tryEmit("Icon pack format not supported")
+            }
+            launch(Dispatchers.IO) {
+                appDiscovery.prewarmIcons(_rawApps.value.map { it.packageName })
+            }
+        }
+    }
     fun setMonochromeIcons(enabled: Boolean) = viewModelScope.launch { prefs.setMonochromeIcons(enabled) }
     fun setShowAppLabels(show: Boolean) = viewModelScope.launch { prefs.setShowAppLabels(show) }
     fun setDrawerSort(sort: DrawerSortOption) = viewModelScope.launch { prefs.setDrawerSort(sort) }
@@ -731,7 +779,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             folderDao.clearAll()
             appMetaDao.clearAll()
             prefs.resetDefaults()
-            appDiscovery.clearIconCache()
+            appDiscovery.applyIconPack(null)
+            _iconPackVersion.value = _iconPackVersion.value + 1
             val apps = appDiscovery.loadInstalledApps()
             appDiscovery.seedInitialLayoutIfNeeded(apps, appMetaDao, folderDao)
             prefs.markAutoSeedCompleted()

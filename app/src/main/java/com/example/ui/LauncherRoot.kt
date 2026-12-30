@@ -23,6 +23,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -35,6 +36,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -55,6 +57,8 @@ import com.example.data.WallpaperOption
 import com.example.ui.components.AppActionSheet
 import com.example.ui.components.CreateFolderDialog
 import com.example.ui.components.FolderModal
+import com.example.ui.components.LocalIconPackActive
+import com.example.ui.components.LocalIconPackVersion
 import com.example.ui.components.PixelMotion
 import com.example.ui.components.QuickDock
 import com.example.ui.screens.AppDrawerOverlay
@@ -134,6 +138,10 @@ fun LauncherRoot(
         }
     }
 
+    CompositionLocalProvider(
+        LocalIconPackVersion provides state.iconPackVersion,
+        LocalIconPackActive provides !state.settings.iconPackPackage.isNullOrBlank(),
+    ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val screenHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
@@ -191,8 +199,8 @@ fun LauncherRoot(
                                 val shouldOpen = velocityY < -flingThresholdPx ||
                                     (velocityY <= flingThresholdPx && localProgress > 0.20f)
                                 val target = if (shouldOpen) 1f else 0f
-                                val initialVel = (-velocityY / dragRangePx).coerceIn(-8f, 8f)
-                                val endProgress = localProgress
+                                val initialVel = (-velocityY / dragRangePx).coerceIn(-2.5f, 2.5f)
+                                val endProgress = localProgress.coerceIn(0f, 1f)
                                 lastTargetOpen = shouldOpen
                                 if (shouldOpen) {
                                     viewModel.openDrawer()
@@ -277,7 +285,7 @@ fun LauncherRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val p = readDrawerProgress()
+                        val p = readDrawerProgress().coerceIn(0f, 1f)
                         val homeScale = lerp(1f, 0.93f, p)
                         scaleX = homeScale
                         scaleY = homeScale
@@ -361,8 +369,10 @@ fun LauncherRoot(
             }
         }
 
-        // Interactive 1:1 Pixel App Drawer — transforms happen solely on GPU graphicsLayer
-        if (showDrawer || state.isDrawerOpen) {
+        // Pre-warmed 1:1 Pixel App Drawer: stays mounted after apps finish loading for ZERO opening delay
+        val isDrawerMounted = !state.isLoadingApps || showDrawer || state.isDrawerOpen
+        val isDrawerInteractive = showDrawer || state.isDrawerOpen
+        if (isDrawerMounted) {
             AppDrawerOverlay(
                 state = state,
                 isFullyOpen = isDrawerFullyOpen && state.isDrawerOpen,
@@ -381,9 +391,9 @@ fun LauncherRoot(
                     isDraggingDrawer = true
                 },
                 onDragCloseEnd = { velocityY ->
-                    val current = readDrawerProgress()
+                    val current = readDrawerProgress().coerceIn(0f, 1f)
                     val shouldClose = velocityY > 380f || (velocityY >= -380f && current < 0.78f)
-                    val initialVel = (-velocityY / dragRangePx).coerceIn(-8f, 8f)
+                    val initialVel = (-velocityY / dragRangePx).coerceIn(-2.5f, 2.5f)
                     lastTargetOpen = !shouldClose
                     if (shouldClose) {
                         viewModel.closeDrawer()
@@ -401,11 +411,13 @@ fun LauncherRoot(
                     }
                 },
                 onClose = { viewModel.closeDrawer() },
-                modifier = Modifier.graphicsLayer {
-                    val p = readDrawerProgress()
-                    translationY = (1f - p) * screenHeightPx
-                    alpha = (p * 1.45f).coerceIn(0f, 1f)
-                }
+                modifier = Modifier
+                    .then(if (!isDrawerInteractive) Modifier.clearAndSetSemantics {} else Modifier)
+                    .graphicsLayer {
+                        val p = readDrawerProgress().coerceIn(0f, 1f)
+                        translationY = if (p <= 0.002f) screenHeightPx + 120f else (1f - p) * screenHeightPx
+                        alpha = if (p <= 0.002f) 0f else (p * 1.45f).coerceIn(0f, 1f)
+                    }
             )
         }
 
@@ -450,6 +462,7 @@ fun LauncherRoot(
                 onGridColumnsChange = viewModel::setGridColumns,
                 onIconShapeChange = viewModel::setIconShape,
                 onIconScaleChange = viewModel::setIconScale,
+                onIconPackChange = viewModel::setIconPack,
                 onMonochromeChange = viewModel::setMonochromeIcons,
                 onShowLabelsChange = viewModel::setShowAppLabels,
                 onSwipeDownActionChange = viewModel::setSwipeDownAction,
@@ -501,6 +514,7 @@ fun LauncherRoot(
                 onUninstall = viewModel::uninstallApp,
             )
         }
+    }
     }
 }
 

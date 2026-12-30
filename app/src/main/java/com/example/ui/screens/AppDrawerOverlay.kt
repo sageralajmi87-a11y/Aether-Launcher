@@ -130,7 +130,7 @@ fun AppDrawerOverlay(
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (draggingDownToClose) {
                     draggingDownToClose = false
-                    onDragCloseEnd(available.y)
+                    onDragCloseEnd(available.y.coerceIn(-1000f, 1800f))
                     return available
                 }
                 return Velocity.Zero
@@ -139,7 +139,7 @@ fun AppDrawerOverlay(
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 if (draggingDownToClose) {
                     draggingDownToClose = false
-                    onDragCloseEnd(available.y)
+                    onDragCloseEnd(available.y.coerceIn(-1000f, 1800f))
                 }
                 return Velocity.Zero
             }
@@ -187,20 +187,31 @@ fun AppDrawerOverlay(
         }
     }
 
-    val apps = state.filteredDrawerApps
+    val apps = remember(
+        state.allApps,
+        state.drawerQuery,
+        state.drawerFilter,
+        state.settings.drawerSort,
+    ) {
+        state.filteredDrawerApps
+    }
     val suggestedApps = remember(state.frequentApps, state.allApps, cols) {
-        val visible = state.allApps.filter { !it.isHidden }
-        (state.frequentApps + visible.filter { it !in state.frequentApps }).take(cols)
+        val freqPkgs = state.frequentApps.mapTo(HashSet()) { it.packageName }
+        val extras = state.allApps.filter { !it.isHidden && it.packageName !in freqPkgs }
+        (state.frequentApps + extras).take(cols)
     }
     val showSuggestions = state.drawerQuery.isBlank() &&
         state.drawerFilter == DrawerFilterTab.ALL &&
         suggestedApps.isNotEmpty()
+    val drawerTopShape = remember { RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .then(if (!isFullyOpen) Modifier.clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) else Modifier)
-            .background(palette.backdrop)
+            .background(
+                color = palette.backdrop,
+                shape = if (!isFullyOpen) drawerTopShape else androidx.compose.ui.graphics.RectangleShape,
+            )
             .nestedScroll(drawerNestedScroll)
             .statusBarsPadding()
             .imePadding()

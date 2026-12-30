@@ -28,7 +28,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.foundation.Image
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -99,6 +103,7 @@ fun SettingsOverlay(
     onGridColumnsChange: (Int) -> Unit,
     onIconShapeChange: (IconShapeOption) -> Unit,
     onIconScaleChange: (Float) -> Unit,
+    onIconPackChange: (String?) -> Unit,
     onMonochromeChange: (Boolean) -> Unit,
     onShowLabelsChange: (Boolean) -> Unit,
     onSwipeDownActionChange: (SwipeDownAction) -> Unit,
@@ -113,6 +118,7 @@ fun SettingsOverlay(
     val s = state.settings
     var showResetConfirm by remember { mutableStateOf(false) }
     var showWallpaperTargetDialog by remember { mutableStateOf(false) }
+    var showIconPackDialog by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -434,6 +440,52 @@ fun SettingsOverlay(
                             onSelect = onIconShapeChange,
                         )
                         Spacer(modifier = Modifier.height(8.dp))
+                        val activePackLabel = state.installedIconPacks
+                            .firstOrNull { it.packageName == s.iconPackPackage }
+                            ?.label ?: if (s.iconPackPackage == null) "System default" else "Custom pack"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { showIconPackDialog = true }
+                                .padding(horizontal = 4.dp, vertical = 6.dp)
+                                .testTag("icon_pack_picker_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.GridView,
+                                    contentDescription = "Icon pack",
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column {
+                                    Text(
+                                        text = "Icon pack",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = palette.textPrimary,
+                                    )
+                                    Text(
+                                        text = activePackLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textSecondary,
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
                         SwitchRow(
                             title = "Themed icons",
                             subtitle = "Style home icons with Material You tint",
@@ -674,6 +726,147 @@ fun SettingsOverlay(
                     Text("Reset")
                 }
             }
+        )
+    }
+
+    if (showIconPackDialog) {
+        AlertDialog(
+            onDismissRequest = { showIconPackDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Icon pack", style = MaterialTheme.typography.headlineMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val isDefaultSelected = s.iconPackPackage == null
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isDefaultSelected) palette.accentSoft else Color.Transparent)
+                            .clickable {
+                                showIconPackDialog = false
+                                onIconPackChange(null)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("icon_pack_default"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.glassChip),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.GridView,
+                                    contentDescription = null,
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Text(
+                                text = "System default",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.textPrimary,
+                            )
+                        }
+                        if (isDefaultSelected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = "Selected",
+                                tint = palette.accent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+
+                    state.installedIconPacks.forEach { pack ->
+                        val selected = s.iconPackPackage == pack.packageName
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) palette.accentSoft else Color.Transparent)
+                                .clickable {
+                                    showIconPackDialog = false
+                                    onIconPackChange(pack.packageName)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .testTag("icon_pack_${pack.packageName}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                if (pack.previewIcon != null) {
+                                    Image(
+                                        bitmap = pack.previewIcon,
+                                        contentDescription = pack.label,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape),
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.glassChip),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = pack.label.take(1).uppercase(),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = palette.accent,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = pack.label,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = "Selected",
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    if (state.installedIconPacks.isEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "No icon packs installed yet. Install any ADW, Nova, or Lawnchair icon pack from the Play Store and it will appear here.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showIconPackDialog = false }) {
+                    Text("Close")
+                }
+            },
         )
     }
 }

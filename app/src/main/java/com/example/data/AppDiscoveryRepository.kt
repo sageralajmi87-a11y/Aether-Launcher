@@ -35,7 +35,13 @@ class AppDiscoveryRepository(private val context: Context) {
 
     private val packageManager: PackageManager = context.packageManager
     private val iconCache = LruCache<String, ImageBitmap>(250)
+    private val iconPackManager = IconPackManager(context)
     private val selfPackage: String = context.packageName
+
+    @Volatile
+    private var appActivityMap: Map<String, String> = emptyMap()
+    @Volatile
+    private var activeIconPackPackage: String? = null
 
     suspend fun loadInstalledApps(): List<InstalledAppRaw> = withContext(Dispatchers.IO) {
         val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
@@ -79,13 +85,32 @@ class AppDiscoveryRepository(private val context: Context) {
                 versionName = pkgInfo?.versionName.orEmpty(),
                 isSystemApp = isSystem,
             )
-        }.sortedBy { it.label.lowercase() }
+        }.sortedBy { it.label.lowercase() }.also { list ->
+            appActivityMap = list.associate { it.packageName to it.activityName }
+        }
+    }
+
+    suspend fun getInstalledIconPacks(): List<IconPackInfo> = iconPackManager.getInstalledIconPacks()
+
+    suspend fun applyIconPack(packPackage: String?): Boolean {
+        val loaded = iconPackManager.loadIconPack(packPackage)
+        activeIconPackPackage = if (loaded && !packPackage.isNullOrBlank()) packPackage else null
+        iconCache.evictAll()
+        return loaded
+    }
+
+    private fun resolveAppDrawable(packageName: String): Drawable? {
+        if (activeIconPackPackage != null) {
+            val activityName = appActivityMap[packageName].orEmpty()
+            val packDrawable = iconPackManager.loadDrawableForApp(packageName, activityName)
+            if (packDrawable != null) return packDrawable
+        }
+        return runCatching { packageManager.getApplicationIcon(packageName) }.getOrNull()
     }
 
     suspend fun getAppIcon(packageName: String): ImageBitmap? = withContext(Dispatchers.IO) {
         iconCache.get(packageName)?.let { return@withContext it }
-        val drawable = runCatching { packageManager.getApplicationIcon(packageName) }.getOrNull()
-            ?: return@withContext null
+        val drawable = resolveAppDrawable(packageName) ?: return@withContext null
         val bitmap = drawableToBitmap(drawable, sizePx = 120).asImageBitmap()
         iconCache.put(packageName, bitmap)
         bitmap
@@ -94,7 +119,7 @@ class AppDiscoveryRepository(private val context: Context) {
     suspend fun prewarmIcons(packageNames: List<String>) = withContext(Dispatchers.IO) {
         for (pkg in packageNames) {
             if (iconCache.get(pkg) != null) continue
-            val drawable = runCatching { packageManager.getApplicationIcon(pkg) }.getOrNull() ?: continue
+            val drawable = resolveAppDrawable(pkg) ?: continue
             val bitmap = drawableToBitmap(drawable, sizePx = 120).asImageBitmap()
             iconCache.put(pkg, bitmap)
         }

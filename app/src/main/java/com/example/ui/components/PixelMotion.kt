@@ -23,13 +23,13 @@ import androidx.compose.ui.platform.LocalHapticFeedback
  */
 object PixelMotion {
     val DrawerSpring = spring<Float>(
-        dampingRatio = 0.84f,
-        stiffness = 380f,
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 460f,
     )
 
     val OverlaySpring = spring<Float>(
-        dampingRatio = 0.86f,
-        stiffness = 420f,
+        dampingRatio = 0.96f,
+        stiffness = 460f,
     )
 
     val IconBounceSpring = spring<Float>(

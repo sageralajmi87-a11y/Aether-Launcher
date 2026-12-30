@@ -109,6 +109,7 @@ data class LauncherSettings(
     val gridColumns: Int = 4,
     val iconShape: IconShapeOption = IconShapeOption.CIRCLE,
     val iconScale: Float = 1.0f,
+    val iconPackPackage: String? = null,
     val monochromeIcons: Boolean = false,
     val showAppLabels: Boolean = true,
     val drawerSort: DrawerSortOption = DrawerSortOption.ALPHABETICAL,

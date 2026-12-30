@@ -29,6 +29,7 @@ class LauncherPreferencesRepository(private val context: Context) {
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val ICON_SHAPE = stringPreferencesKey("icon_shape")
         val ICON_SCALE = floatPreferencesKey("icon_scale")
+        val ICON_PACK_PACKAGE = stringPreferencesKey("icon_pack_package")
         val MONOCHROME_ICONS = booleanPreferencesKey("monochrome_icons")
         val SHOW_APP_LABELS = booleanPreferencesKey("show_app_labels")
         val DRAWER_SORT = stringPreferencesKey("drawer_sort")
@@ -52,6 +53,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             gridColumns = prefs[Keys.GRID_COLUMNS] ?: 4,
             iconShape = IconShapeOption.fromKey(prefs[Keys.ICON_SHAPE] ?: IconShapeOption.CIRCLE.key),
             iconScale = (prefs[Keys.ICON_SCALE] ?: 1.0f).coerceIn(0.85f, 1.15f),
+            iconPackPackage = prefs[Keys.ICON_PACK_PACKAGE]?.takeIf { it.isNotBlank() },
             monochromeIcons = prefs[Keys.MONOCHROME_ICONS] ?: false,
             showAppLabels = prefs[Keys.SHOW_APP_LABELS] ?: true,
             drawerSort = DrawerSortOption.fromKey(prefs[Keys.DRAWER_SORT]),
@@ -106,6 +108,16 @@ class LauncherPreferencesRepository(private val context: Context) {
 
     suspend fun setIconScale(scale: Float) {
         context.launcherDataStore.edit { it[Keys.ICON_SCALE] = scale.coerceIn(0.85f, 1.15f) }
+    }
+
+    suspend fun setIconPack(packageName: String?) {
+        context.launcherDataStore.edit {
+            if (packageName.isNullOrBlank()) {
+                it.remove(Keys.ICON_PACK_PACKAGE)
+            } else {
+                it[Keys.ICON_PACK_PACKAGE] = packageName
+            }
+        }
     }
 
     suspend fun setMonochromeIcons(enabled: Boolean) {
